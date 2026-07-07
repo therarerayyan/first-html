@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NEURAL HAND // Gesture Reader</title>
+<style>
+  :root{
+    --cyan:#00f6ff;
+    --magenta:#ff2bd6;
+    --purple:#8b2bff;
+    --deep:#05010f;
+    --panel:rgba(10,4,24,0.55);
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;padding:0;width:100%;height:100%;
+    background:var(--deep);
+    font-family:'Courier New', monospace;
+    overflow:hidden;
+    color:#d8f7ff;
+  }
+  #stage{
+    position:relative;
+    width:100vw;height:100vh;
+    display:flex;align-items:center;justify-content:center;
+    background:#000;
+  }
+  video{
+    position:absolute;
+    top:50%;left:50%;
+    transform:translate(-50%,-50%) scaleX(-1);
+    width:100vw;height:100vh;
+    object-fit:cover;
+    filter:brightness(0.55) saturate(1.3) contrast(1.05);
+  }
+  canvas{
+    position:absolute;
+    top:50%;left:50%;
+    transform:translate(-50%,-50%);
+    width:100vw;height:100vh;
+    pointer-events:none;
+  }
+  #scan{
+    position:absolute; inset:0;
+    background:repeating-linear-gradient(
+      to bottom,
+      rgba(0,246,255,0.035) 0px,
+      rgba(0,246,255,0.035) 1px,
+      transparent 2px,
+      transparent 4px
+    );
+    mix-blend-mode:screen;
+    pointer-events:none;
+  }
+  #vignette{
+    position:absolute; inset:0;
+    box-shadow: inset 0 0 200px 60px #000;
+    pointer-events:none;
+  }
+
+  .hud{
+    position:absolute;
+    z-index:5;
+    font-family:'Courier New', monospace;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    color:var(--cyan);
+    text-shadow:0 0 6px rgba(0,246,255,0.9), 0 0 18px rgba(0,246,255,0.4);
+  }
+  #title{
+    top:22px; left:28px;
+    font-size:clamp(16px,2.4vw,26px);
+    font-weight:bold;
+  }
+  #title span{ color:var(--magenta); text-shadow:0 0 6px rgba(255,43,214,0.9), 0 0 18px rgba(255,43,214,0.4); }
+  #subtitle{
+    top:52px; left:29px;
+    font-size:11px;
+    color:#7fdfff;
+    opacity:0.7;
+    letter-spacing:3px;
+  }
+  #status{
+    bottom:26px; left:28px;
+    font-size:13px;
+    padding:10px 16px;
+    border:1px solid rgba(0,246,255,0.5);
+    background:var(--panel);
+    border-radius:2px;
+    min-width:240px;
+    max-width:340px;
+    backdrop-filter: blur(4px);
+  }
+  #status .label{color:#7fdfff; opacity:0.7; font-size:10px; display:block; margin-bottom:6px;}
+  #status .value{font-size:13.5px; font-weight:bold; line-height:1.7;}
+  #status .value div{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #corner-tl, #corner-tr, #corner-bl, #corner-br{
+    position:absolute; width:26px; height:26px; z-index:5;
+    border-color:var(--cyan); opacity:0.8;
+  }
+  #corner-tl{top:14px; left:14px; border-top:2px solid; border-left:2px solid;}
+  #corner-tr{top:14px; right:14px; border-top:2px solid; border-right:2px solid;}
+  #corner-bl{bottom:14px; left:14px; border-bottom:2px solid; border-left:2px solid;}
+  #corner-br{bottom:14px; right:14px; border-bottom:2px solid; border-right:2px solid;}
+
+  #startOverlay{
+    position:absolute; inset:0; z-index:20;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    background:radial-gradient(circle at 50% 40%, #150431 0%, #05010f 70%);
+    gap:22px;
+    text-align:center;
+    padding:20px;
+  }
+  #startOverlay h1{
+    font-size:clamp(24px,5vw,48px);
+    margin:0;
+    letter-spacing:6px;
+    color:var(--cyan);
+    text-shadow:0 0 12px rgba(0,246,255,0.8), 0 0 40px rgba(0,246,255,0.4);
+  }
+  #startOverlay h1 b{
+    color:var(--magenta);
+    text-shadow:0 0 12px rgba(255,43,214,0.8), 0 0 40px rgba(255,43,214,0.4);
+  }
+  #startOverlay p{
+    max-width:520px;
+    color:#9fe9ff;
+    font-size:13px;
+    line-height:1.7;
+    letter-spacing:1px;
+    opacity:0.85;
+  }
+  #startBtn{
+    padding:16px 46px;
+    font-family:inherit;
+    font-size:15px;
+    letter-spacing:3px;
+    text-transform:uppercase;
+    color:#00131a;
+    background:linear-gradient(90deg,var(--cyan),var(--magenta));
+    border:none;
+    border-radius:2px;
+    cursor:pointer;
+    font-weight:bold;
+    box-shadow:0 0 25px rgba(0,246,255,0.5), 0 0 45px rgba(255,43,214,0.3);
+    transition:transform .15s ease, box-shadow .15s ease;
+  }
+  #startBtn:hover{ transform:scale(1.05); box-shadow:0 0 35px rgba(0,246,255,0.8), 0 0 60px rgba(255,43,214,0.5); }
+  #loadingTxt{ font-size:12px; color:var(--magenta); letter-spacing:2px; min-height:16px; }
+  #gestureGuide{
+    position:absolute; z-index:5;
+    top:22px; right:28px;
+    text-align:right;
+    font-size:10.5px;
+    color:#7fdfff;
+    opacity:0.75;
+    line-height:1.9;
+    letter-spacing:1px;
+  }
+  #gestureGuide b{ color:var(--magenta); }
+  @media (max-width:700px){
+    #gestureGuide{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="scan"></div>
+  <div id="vignette"></div>
+
+  <div id="corner-tl"></div><div id="corner-tr"></div>
+  <div id="corner-bl"></div><div id="corner-br"></div>
+
+  <div class="hud" id="title">NEURAL <span>HAND</span></div>
+  <div class="hud" id="subtitle">// gesture reader v1.0 · mirror mode: on</div>
+
+  <div class="hud" id="gestureGuide">
+    <b>FIST</b> — implosion core<br/>
+    <b>OPEN PALM</b> — energy burst<br/>
+    <b>PINCH</b> — plasma orb<br/>
+    <b>1–4 FINGERS</b> — spirit polygon<br/>
+    <b>INDEX TIP</b> — light trail
+  </div>
+
+  <div class="hud" id="status">
+    <span class="label">GESTURES DETECTED (UP TO 4 HANDS)</span>
+    <div id="gestureList" class="value">— none —</div>
+  </div>
+
+  <div id="startOverlay">
+    <h1>NEURAL <b>HAND</b></h1>
+    <p>Point your webcam at your hand — or grab a friend and get up to 4 hands
+       in frame at once. Move them, make a fist, spread your fingers, pinch your
+       thumb and index finger — every gesture conjures a different neon shape,
+       each hand glowing its own color. Nothing is recorded or uploaded;
+       everything runs live in your browser.</p>
+    <button id="startBtn">Activate Camera</button>
+    <div id="loadingTxt"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+<script>
+(function(){
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const startOverlay = document.getElementById('startOverlay');
+  const startBtn = document.getElementById('startBtn');
+  const loadingTxt = document.getElementById('loadingTxt');
+  const gestureList = document.getElementById('gestureList');
+
+  let W = window.innerWidth, H = window.innerHeight;
+  function resize(){
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W; canvas.height = H;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- Color palette (cyberpunk neon) ----------
+  const PAL = {
+    cyan:  '0,246,255',
+    magenta:'255,43,214',
+    purple:'139,43,255',
+    blue:  '60,120,255',
+    green: '57,255,140',
+    yellow:'255,225,60',
+    orange:'255,140,40',
+    red:   '255,60,90'
+  };
+  // Each hand slot (0-3) gets its own two-tone identity so players can tell hands apart
+  const HAND_PALETTES = [
+    [PAL.cyan,   PAL.blue],
+    [PAL.magenta,PAL.purple],
+    [PAL.green,  PAL.yellow],
+    [PAL.orange, PAL.red]
+  ];
+  function pick(hues){ return hues[Math.floor(Math.random()*hues.length)]; }
+
+  // ---------- Particle systems ----------
+  let trail = [];       // fingertip light trail
+  let bursts = [];      // one-shot particle bursts (fist/palm)
+  let orbs = [];        // pinch plasma orbs (persist while pinching)
+
+  function addTrailPoint(x,y,speedFactor,hue){
+    trail.push({
+      x,y,
+      life:1,
+      size: 4 + Math.random()*4 + speedFactor*6,
+      hue: hue || pick([PAL.cyan, PAL.blue, PAL.magenta])
+    });
+    if(trail.length > 260) trail.shift(); // more room since multiple hands share the trail pool
+  }
+
+  function spawnBurst(x,y,count,mode,hueSet){
+    for(let i=0;i<count;i++){
+      const angle = Math.random()*Math.PI*2;
+      const speed = mode === 'implode' ? (0.5+Math.random()*2) : (1.5+Math.random()*5.5);
+      orbsCheck: {}
+      bursts.push({
+        x,y,
+        vx: Math.cos(angle)*speed * (mode==='implode' ? -1 : 1),
+        vy: Math.sin(angle)*speed * (mode==='implode' ? -1 : 1),
+        homeX:x, homeY:y,
+        life:1,
+        decay: 0.008 + Math.random()*0.014,
+        size: 1.5+Math.random()*3.5,
+        hue: pick(hueSet),
+        mode
+      });
+    }
+  }
+
+  // ---------- Geometry / gesture helpers ----------
+  function dist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+
+  function fingerUp(tip, pip){ return tip.y < pip.y - 0.015; }
+
+  function analyzeHand(lm){
+    // lm: 21 normalized landmarks (x,y in [0,1])
+    const wrist = lm[0];
+    const handSpan = dist(lm[0], lm[9]) || 0.001;
+
+    const idxUp = fingerUp(lm[8], lm[6]);
+    const midUp = fingerUp(lm[12], lm[10]);
+    const ringUp = fingerUp(lm[16], lm[14]);
+    const pinkyUp = fingerUp(lm[20], lm[18]);
+
+    // thumb: spread distance relative to hand size
+    const thumbSpread = dist(lm[4], lm[17]) / handSpan;
+    const thumbUp = thumbSpread > 1.1;
+
+    const fingers = [thumbUp, idxUp, midUp, ringUp, pinkyUp];
+    const count = fingers.filter(Boolean).length;
+
+    const pinchDist = dist(lm[4], lm[8]) / handSpan;
+    const isPinch = pinchDist < 0.45;
+
+    return { fingers, count, isPinch, pinchDist, handSpan, wrist };
+  }
+
+  // ---------- Rendering ----------
+  let t = 0;
+
+  function toCanvas(pt){
+    // mirror x to match the selfie-view video
+    return { x: (1 - pt.x) * W, y: pt.y * H };
+  }
+
+  function drawTrail(){
+    for(let i=trail.length-1;i>=0;i--){
+      const p = trail[i];
+      p.life -= 0.025;
+      if(p.life<=0){ trail.splice(i,1); continue; }
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const r = p.size * p.life;
+      const grad = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r*3);
+      grad.addColorStop(0, `rgba(${p.hue},${0.9*p.life})`);
+      grad.addColorStop(1, `rgba(${p.hue},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,r*3,0,Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawBursts(){
+    for(let i=bursts.length-1;i>=0;i--){
+      const b = bursts[i];
+      b.life -= b.decay;
+      if(b.life<=0){ bursts.splice(i,1); continue; }
+
+      if(b.mode === 'implode'){
+        b.x += (b.homeX - b.x)*0.0 + b.vx;
+        b.y += (b.homeY - b.y)*0.0 + b.vy;
+        b.vx *= 1.02; b.vy *= 1.02;
+      } else {
+        b.x += b.vx; b.y += b.vy;
+        b.vx *= 0.96; b.vy *= 0.96;
+        b.vy += 0.03; // slight gravity drift
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const r = Math.max(0.4, b.size*b.life);
+      const grad = ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,r*4);
+      grad.addColorStop(0, `rgba(${b.hue},${0.95*b.life})`);
+      grad.addColorStop(1, `rgba(${b.hue},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(b.x,b.y,r*4,0,Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawPolygon(cx,cy,sides,radius,rotation,hue,thickness){
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(cx,cy);
+    ctx.rotate(rotation);
+    ctx.beginPath();
+    for(let i=0;i<=sides;i++){
+      const a = (i/sides)*Math.PI*2;
+      const x = Math.cos(a)*radius;
+      const y = Math.sin(a)*radius;
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.closePath();
+    ctx.lineWidth = thickness;
+    ctx.strokeStyle = `rgba(${hue},0.95)`;
+    ctx.shadowColor = `rgba(${hue},1)`;
+    ctx.shadowBlur = 22;
+    ctx.stroke();
+
+    // inner echo
+    ctx.beginPath();
+    for(let i=0;i<=sides;i++){
+      const a = (i/sides)*Math.PI*2;
+      const x = Math.cos(a)*radius*0.6;
+      const y = Math.sin(a)*radius*0.6;
+      if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.closePath();
+    ctx.lineWidth = thickness*0.6;
+    ctx.strokeStyle = `rgba(${hue},0.5)`;
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPinchOrb(x,y,strength,hue){
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const r = 18 + strength*70;
+    const grad = ctx.createRadialGradient(x,y,0,x,y,r);
+    grad.addColorStop(0, `rgba(255,255,255,${0.5+strength*0.4})`);
+    grad.addColorStop(0.35, `rgba(${hue},${0.85})`);
+    grad.addColorStop(1, `rgba(${hue},0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.fill();
+
+    // rotating ring around orb
+    ctx.strokeStyle = `rgba(${hue},0.8)`;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = `rgba(${hue},1)`;
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.arc(x,y,r*1.3, t*0.06, t*0.06+Math.PI*1.4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHandSkeleton(lm, hue){
+    const CONNECTIONS = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],
+      [0,17]
+    ];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `rgba(${hue},0.35)`;
+    ctx.lineWidth = 1.5;
+    ctx.shadowColor = `rgba(${hue},0.6)`;
+    ctx.shadowBlur = 8;
+    CONNECTIONS.forEach(([a,b])=>{
+      const pa = toCanvas(lm[a]), pb = toCanvas(lm[b]);
+      ctx.beginPath();
+      ctx.moveTo(pa.x,pa.y);
+      ctx.lineTo(pb.x,pb.y);
+      ctx.stroke();
+    });
+    for(let i=0;i<lm.length;i++){
+      const p = toCanvas(lm[i]);
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(${hue},0.5)`;
+      ctx.arc(p.x,p.y,2,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Per-hand tracking state, one slot per possible hand (up to 4)
+  const MAX_HANDS = 4;
+  const handStates = Array.from({length: MAX_HANDS}, () => ({
+    prevIndexTip: null,
+    wasFist: false,
+    wasPalm: false,
+    wasPinch: false
+  }));
+
+  function onResults(results){
+    t++;
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(2,0,10,0.28)';
+    ctx.fillRect(0,0,W,H);
+    ctx.restore();
+
+    const handLandmarksList = results.multiHandLandmarks || [];
+    const gestureLines = [];
+
+    handLandmarksList.forEach((lm, idx) => {
+      const state = handStates[idx] || handStates[MAX_HANDS-1];
+      const palette = HAND_PALETTES[idx % HAND_PALETTES.length];
+      const [huePrimary, hueSecondary] = palette;
+
+      const info = analyzeHand(lm);
+      const indexTip = toCanvas(lm[8]);
+      const palmCenter = toCanvas(lm[9]);
+      const handSpanPx = dist(indexTip, toCanvas(lm[0])) + 1;
+
+      drawHandSkeleton(lm, hueSecondary);
+
+      // speed for trail thickness
+      let speed = 0;
+      if(state.prevIndexTip){
+        speed = Math.hypot(indexTip.x-state.prevIndexTip.x, indexTip.y-state.prevIndexTip.y) / 40;
+      }
+      state.prevIndexTip = indexTip;
+      addTrailPoint(indexTip.x, indexTip.y, Math.min(speed,1.5), huePrimary);
+
+      const tag = `H${idx+1}`;
+
+      // ---- Gesture: FIST ----
+      if(info.count === 0){
+        gestureLines.push(`${tag}: FIST — implosion`);
+        if(!state.wasFist){
+          spawnBurst(palmCenter.x, palmCenter.y, 22, 'implode', [huePrimary, hueSecondary]);
+        }
+        state.wasFist = true; state.wasPalm = false; state.wasPinch = false;
+
+        const pulse = 30 + Math.sin(t*0.2 + idx)*8;
+        drawPinchOrb(palmCenter.x, palmCenter.y, 0.35+Math.sin(t*0.15+idx)*0.1, huePrimary);
+        drawPolygon(palmCenter.x, palmCenter.y, 8, pulse, t*0.03, hueSecondary, 2);
+      }
+      // ---- Gesture: OPEN PALM ----
+      else if(info.count === 5){
+        gestureLines.push(`${tag}: OPEN PALM — burst`);
+        if(!state.wasPalm){
+          spawnBurst(palmCenter.x, palmCenter.y, 34, 'burst', [huePrimary, hueSecondary]);
+        }
+        state.wasPalm = true; state.wasFist = false; state.wasPinch = false;
+
+        const ringR = handSpanPx*0.9 + Math.sin(t*0.1+idx)*6;
+        drawPolygon(palmCenter.x, palmCenter.y, 24, ringR, t*0.01, huePrimary, 2);
+      }
+      // ---- Gesture: PINCH ----
+      else if(info.isPinch){
+        gestureLines.push(`${tag}: PINCH — plasma orb`);
+        const thumbTip = toCanvas(lm[4]);
+        const midX = (thumbTip.x+indexTip.x)/2;
+        const midY = (thumbTip.y+indexTip.y)/2;
+        const strength = 1 - Math.min(info.pinchDist/0.45, 1);
+        drawPinchOrb(midX, midY, strength, huePrimary);
+        if(!state.wasPinch && strength>0.55){
+          spawnBurst(midX, midY, 8, 'burst', [huePrimary, hueSecondary]);
+        }
+        state.wasPinch = true; state.wasFist = false; state.wasPalm = false;
+      }
+      // ---- Gesture: 1-4 fingers -> spirit polygon ----
+      else {
+        state.wasFist = false; state.wasPalm = false; state.wasPinch = false;
+        const sides = Math.max(3, info.count + 2);
+        const label = ['','ONE','TWO','THREE','FOUR'][info.count] || info.count;
+        gestureLines.push(info.count>0 ? `${tag}: ${label} FINGERS` : `${tag}: reading…`);
+        const radius = handSpanPx*0.8;
+        drawPolygon(palmCenter.x, palmCenter.y, sides, radius, t*0.02, huePrimary, 2.4);
+        drawPolygon(palmCenter.x, palmCenter.y, sides, radius*0.5, -t*0.03, hueSecondary, 1.4);
+      }
+    });
+
+    // reset state for hand slots that dropped out of frame
+    for(let i = handLandmarksList.length; i < MAX_HANDS; i++){
+      handStates[i].wasFist = false;
+      handStates[i].wasPalm = false;
+      handStates[i].wasPinch = false;
+      handStates[i].prevIndexTip = null;
+    }
+
+    drawTrail();
+    drawBursts();
+
+    if(gestureLines.length === 0){
+      gestureList.innerHTML = `<div style="color:var(--magenta)">— show your hand(s) —</div>`;
+    } else {
+      gestureList.innerHTML = gestureLines.map((line, i) => {
+        const hue = HAND_PALETTES[i % HAND_PALETTES.length][0];
+        return `<div style="color:rgb(${hue})">${line}</div>`;
+      }).join('');
+    }
+  }
+
+  // ---------- MediaPipe setup ----------
+  let camera = null;
+  let hands = null;
+
+  async function initHands(){
+    hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 4,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.5
+    });
+    hands.onResults(onResults);
+
+    camera = new Camera(video, {
+      onFrame: async () => { await hands.send({image: video}); },
+      width: 960,
+      height: 720
+    });
+    await camera.start();
+  }
+
+  startBtn.addEventListener('click', async () => {
+    startBtn.disabled = true;
+    loadingTxt.textContent = 'Requesting camera access…';
+    try{
+      await initHands();
+      loadingTxt.textContent = '';
+      startOverlay.style.transition = 'opacity .5s ease';
+      startOverlay.style.opacity = '0';
+      setTimeout(()=> startOverlay.style.display='none', 500);
+    }catch(err){
+      console.error(err);
+      loadingTxt.textContent = 'Camera access denied or unavailable. Please allow camera permissions and reload.';
+      startBtn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>
